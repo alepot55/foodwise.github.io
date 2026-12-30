@@ -92,7 +92,8 @@ export function reduce(state, action) {
 
 /** A saved state, checked and with its own foods and recipes known again. Throws on anything else. */
 export function revive(saved) {
-  const state = { ...EMPTY, ...saved };
+  // A kitchen saved before the home page existed is one already started, unless it was the example.
+  const state = { ...EMPTY, started: Boolean(saved?.pantry?.length && !saved.sample), ...saved };
   for (const key of ['pantry', 'plan', 'bought', 'extra', 'foods', 'recipes', 'history'])
     if (!Array.isArray(state[key])) throw new Error(`Not a Foodwise file: ${key}`);
   learn(state.foods);

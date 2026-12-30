@@ -204,6 +204,11 @@ describe('foods and recipes of the user', () => {
     state = reduce(state, { type: 'unrecipe', recipe: 'own-1', today: TODAY });
     expect([state.plan, RECIPE['own-1']]).toEqual([[], undefined]);
   });
+  it('find again a kitchen saved by the first version', () => {
+    const old = { pantry: [item('milk', 3)], plan: [], bought: [], history: [], sample: false };
+    expect(revive(old)).toMatchObject({ started: true, extra: [], recipes: [] });
+    expect(revive({ ...old, sample: true }).started).toBe(false);
+  });
   it('survive a copy in a file, which is refused when it is something else', () => {
     const state = { ...sample(TODAY), foods: [food], recipes: [recipe] };
     expect(revive(JSON.parse(JSON.stringify(state)))).toEqual(state);
