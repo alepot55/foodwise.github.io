@@ -1,12 +1,19 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
 
-/* Hide scrollbars everywhere inside the phone frame */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
+@theme {
+  --color-ink: #1a1a2e;
+  --color-soft: #5b6270;
+  --color-page: #f8f9fa;
+  --color-leaf: #2e7d32;
+  --color-mint: #e8f5e9;
+  --color-red: #c62828;
+  --color-amber: #b34700;
 }
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+
+@layer base {
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-leaf); outline-offset: 2px; }
 }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

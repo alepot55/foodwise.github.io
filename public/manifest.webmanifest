@@ -1,0 +1,10 @@
+{
+  "name": "Foodwise",
+  "short_name": "Foodwise",
+  "description": "Keeps track of the food at home and plans the week so that less of it expires",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8f9fa",
+  "theme_color": "#f8f9fa",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
