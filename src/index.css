@@ -1,18 +1,47 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/figtree';
 
 @theme {
-  --color-ink: #1a1a2e;
-  --color-soft: #5b6270;
-  --color-page: #f8f9fa;
-  --color-leaf: #2e7d32;
-  --color-mint: #e8f5e9;
-  --color-red: #c62828;
-  --color-amber: #b34700;
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-leaf: var(--leaf);
+  --color-on-leaf: var(--on-leaf);
+  --color-mint: var(--mint);
+  --color-red: var(--red);
+  --color-rose: var(--rose);
+  --color-amber: var(--amber);
+  --color-honey: var(--honey);
+  --animate-rise: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-show: show 0.2s ease-out;
 }
 
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#18231c, #eef3ec); --soft: light-dark(#55625a, #a5b2a8);
+  --page: light-dark(#f6f7f2, #101612); --card: light-dark(#ffffff, #1a231d); --line: light-dark(#e1e5dc, #2d3931);
+  --leaf: light-dark(#22703a, #7fd394); --on-leaf: light-dark(#ffffff, #0c1a10); --mint: light-dark(#e2f1e2, #213828);
+  --red: light-dark(#b3261e, #ffb4ab); --rose: light-dark(#fbe6e3, #47211e);
+  --amber: light-dark(#8a4b00, #ffc477); --honey: light-dark(#fdeccd, #42300f);
+}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+@keyframes show { from { opacity: 0; } }
+
 @layer base {
+  html { background: var(--page); color: var(--ink); -webkit-tap-highlight-color: transparent; }
   button { cursor: pointer; }
-  :focus-visible { outline: 2px solid var(--color-leaf); outline-offset: 2px; }
+  button:active:not(:disabled) { transform: scale(0.98); }
+  :focus-visible { outline: 2px solid var(--leaf); outline-offset: 2px; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.5); animation: show 0.2s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::backdrop { animation: none !important; transition: none !important; }
 }
 
 .no-scrollbar { scrollbar-width: none; }

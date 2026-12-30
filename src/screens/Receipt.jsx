@@ -1,10 +1,12 @@
 import { Camera, X } from 'lucide-react';
 import { useState } from 'react';
-import { Button, Card, Section, Title, euro } from '../components/ui.jsx';
-import { FOOD } from '../lib/foods.js';
+import { Bar, Button, Card, Emoji, Empty, INPUT, Section, Title, euro, go } from '../components/ui.jsx';
+import { foodOf } from '../lib/foods.js';
+import { nameOf, t } from '../lib/i18n.js';
 import { addDays, readReceipt } from '../lib/kitchen.js';
+import { useKitchen } from '../lib/store.js';
 
-const EXAMPLE = `LATTE FRESCO PS 1L       1,59
+export const EXAMPLE = `LATTE FRESCO PS 1L       1,59
 PETTO DI POLLO           5,48
 SPINACI BUSTA            1,99
 FRAGOLE 250G             2,49
@@ -28,76 +30,91 @@ async function readPhoto(file, onProgress) {
   }
 }
 
-export default function Receipt({ kitchen, go }) {
-  const { today, act } = kitchen;
+export default function Receipt() {
+  const { today, act } = useKitchen();
   const [text, setText] = useState('');
-  const [state, setState] = useState({ step: 'write' });
+  const [progress, setProgress] = useState(null);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
 
   const read = (source) => {
     const { found, unknown } = readReceipt(source);
-    setState({ step: 'check', unknown, rows: found.map((f, id) => ({ ...f, id, expires: addDays(today, FOOD[f.food].days) })) });
+    setResult({ unknown, rows: found.map((f, id) => ({ ...f, id, expires: addDays(today, foodOf(f.food).days) })) });
   };
   const photo = async (event) => {
-    const file = event.target.files[0];
+    const [file] = event.target.files;
     if (!file) return;
-    setState({ step: 'photo', progress: 0 });
+    setError('');
+    setProgress(0);
     try {
-      const words = await readPhoto(file, (progress) => setState({ step: 'photo', progress }));
+      const words = await readPhoto(file, setProgress);
       setText(words);
       read(words);
     } catch {
-      setState({ step: 'write', error: 'The photo could not be read. The first time it needs a connection. You can also paste the text.' });
+      setError(t('The photo could not be read. The first time it needs a connection. You can also paste the text.', 'Non sono riuscito a leggere la foto. La prima volta serve la connessione. Puoi anche incollare il testo.'));
     }
+    setProgress(null);
+  };
+  const edit = (id, change) => setResult({ ...result, rows: result.rows.map((r) => (r.id === id ? { ...r, ...change } : r)) });
+  const add = () => {
+    act('add', { items: result.rows.map(({ food, price, expires }) => ({ food, price, expires })) }, t(`${result.rows.length} foods added`, `${result.rows.length} alimenti aggiunti`));
+    go('pantry');
   };
 
-  if (state.step === 'photo') return <p role="status" className="py-24 text-center text-sm text-soft">Reading the photo, {state.progress}%</p>;
-  if (state.step === 'check') {
-    const edit = (id, change) => setState({ ...state, rows: state.rows.map((r) => (r.id === id ? { ...r, ...change } : r)) });
+  if (progress !== null)
     return (
-      <>
-        <Title note="Dates come from a usual shelf life. Change the ones the pack says otherwise.">{state.rows.length} {state.rows.length === 1 ? 'food' : 'foods'} found</Title>
+      <Empty emoji="🧾" title={t('Reading the photo', 'Leggo la foto')}>
+        <div className="my-3 w-56"><Bar part={progress / 100} /></div>
+        <p role="status">{progress === 0 ? t('Preparing the reader. The first time takes longer.', 'Preparo il lettore. La prima volta ci mette di più.') : `${progress}%`}</p>
+      </Empty>
+    );
+  if (result)
+    return (
+      <div className="mx-auto max-w-2xl">
+        <Title note={t('Check the dates: they start from how long each food usually keeps.', 'Controlla le date: partono da quanto dura di solito ogni alimento.')}>
+          {result.rows.length === 1 ? t('1 food found', '1 alimento trovato') : t(`${result.rows.length} foods found`, `${result.rows.length} alimenti trovati`)}
+        </Title>
         <ul className="mb-5 space-y-2.5">
-          {state.rows.map((r) => (
+          {result.rows.map((r) => (
             <li key={r.id}>
-              <Card className="flex items-center gap-3">
-                <span aria-hidden className="text-2xl">{FOOD[r.food].emoji}</span>
+              <Card className="flex items-center gap-3 !p-3">
+                <Emoji>{foodOf(r.food).emoji}</Emoji>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">{FOOD[r.food].name}{r.price !== null && <span className="ml-2 font-normal text-soft">{euro(r.price)}</span>}</span>
+                  <span className="block text-[15px] font-semibold">{nameOf(foodOf(r.food))}{r.price !== null && <span className="ml-2 font-normal text-soft">{euro(r.price)}</span>}</span>
                   <span className="block truncate text-xs text-soft">{r.line}</span>
-                  {r.sure === 'close' && <span className="block text-xs font-semibold text-amber">Hard to read: is it right?</span>}
-                  <input type="date" required aria-label={`Expiry of ${FOOD[r.food].name}`} value={r.expires} onChange={(e) => e.target.value && edit(r.id, { expires: e.target.value })} className="mt-1.5 min-h-10 rounded-lg border border-neutral-300 px-2 text-xs" />
+                  {r.sure === 'close' && <span className="block text-xs font-semibold text-amber">{t('Hard to read: is it right?', 'Si legge male: è giusto?')}</span>}
+                  <input type="date" aria-label={`${t('Expiry of', 'Scadenza di')} ${nameOf(foodOf(r.food))}`} value={r.expires} onChange={(e) => e.target.value && edit(r.id, { expires: e.target.value })} className={`${INPUT} mt-1.5 !w-auto`} />
                 </span>
-                <button type="button" aria-label={`Leave out ${FOOD[r.food].name}`} onClick={() => setState({ ...state, rows: state.rows.filter((o) => o !== r) })} className="p-2.5"><X size={18} /></button>
+                <button type="button" aria-label={`${t('Leave out', 'Lascia fuori')} ${nameOf(foodOf(r.food))}`} onClick={() => setResult({ ...result, rows: result.rows.filter((o) => o !== r) })} className="p-3 text-soft"><X size={18} /></button>
               </Card>
             </li>
           ))}
         </ul>
-        {state.unknown.length > 0 && (
-          <Section title="Lines left out">
-            <ul className="text-xs text-soft">{state.unknown.map((line, i) => <li key={i} className="py-0.5">{line}</li>)}</ul>
+        {result.unknown.length > 0 && (
+          <Section title={t('Lines left out', 'Righe lasciate fuori')}>
+            <ul className="text-sm text-soft">{result.unknown.map((line, i) => <li key={i} className="py-0.5">{line}</li>)}</ul>
           </Section>
         )}
-        <div className="grid grid-cols-2 gap-2.5 pb-4">
-          <Button quiet onClick={() => setState({ step: 'write' })}>Back to the text</Button>
-          <Button disabled={state.rows.length === 0} onClick={() => { act('add', { items: state.rows }); go('pantry'); }}>Add to pantry</Button>
+        <div className="grid grid-cols-2 gap-2.5">
+          <Button look="quiet" onClick={() => setResult(null)}>{t('Back to the text', 'Torna al testo')}</Button>
+          <Button disabled={result.rows.length === 0} onClick={add}>{t('Add to the pantry', 'Metti in dispensa')}</Button>
         </div>
-      </>
+      </div>
     );
-  }
   return (
-    <>
-      <Title note="A photo, or the text of an online order. English and Italian.">Read a receipt</Title>
-      {state.error && <p role="alert" className="mb-4 rounded-xl bg-red/10 p-3 text-sm text-red">{state.error}</p>}
-      <label className="mb-4 flex min-h-14 items-center justify-center gap-2 rounded-full bg-leaf font-bold text-white focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-leaf">
-        <Camera size={18} aria-hidden /> Take or choose a photo
+    <div className="mx-auto max-w-2xl">
+      <Title note={t('A photo, or the text of an online order. In English or Italian.', 'Una foto, o il testo di una spesa online. In italiano o in inglese.')}>{t('Read a receipt', 'Leggi uno scontrino')}</Title>
+      {error && <p role="alert" className="mb-4 rounded-2xl bg-rose p-4 text-sm font-semibold text-red">{error}</p>}
+      <label className="mb-6 flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-full bg-leaf font-bold text-on-leaf focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-leaf">
+        <Camera size={18} aria-hidden /> {t('Take or choose a photo', 'Scatta o scegli una foto')}
         <input type="file" accept="image/*" onChange={photo} className="sr-only" />
       </label>
-      <label className="mb-2 block text-sm font-bold" htmlFor="receipt">Or paste the text</label>
-      <textarea id="receipt" rows={9} value={text} onChange={(e) => setText(e.target.value)} className="mb-3 w-full rounded-2xl border border-neutral-300 bg-white p-3 font-mono text-xs" />
-      <div className="grid grid-cols-2 gap-2.5 pb-4">
-        <Button quiet onClick={() => setText(EXAMPLE)}>Use an example</Button>
-        <Button disabled={!text.trim()} onClick={() => read(text)}>Read it</Button>
+      <label className="mb-2 block text-sm font-bold" htmlFor="receipt">{t('Or paste the text', 'Oppure incolla il testo')}</label>
+      <textarea id="receipt" rows={9} value={text} onChange={(e) => setText(e.target.value)} className={`${INPUT} mb-3 p-3 font-mono !text-sm`} />
+      <div className="grid grid-cols-2 gap-2.5">
+        <Button look="quiet" onClick={() => setText(EXAMPLE)}>{t('Use an example', 'Usa un esempio')}</Button>
+        <Button disabled={!text.trim()} onClick={() => read(text)}>{t('Read it', 'Leggi')}</Button>
       </div>
-    </>
+    </div>
   );
 }
