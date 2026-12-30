@@ -1,7 +1,8 @@
 // The rules of the app, with no screen in them. A pantry item is
 //   { id, food, uses, expires: 'YYYY-MM-DD', price: euro or null, pack: uses when bought }
 // and days are counted on the calendar, so a change of hour never moves an expiry date.
-import { FOOD, FOODS, RECIPES } from './foods.js';
+import { FOOD, foodOf } from './foods.js';
+import { RECIPE, allRecipes } from './recipes.js';
 
 const DAY = 86_400_000;
 const stamp = (iso) => Date.parse(`${iso}T00:00:00Z`);
@@ -10,16 +11,20 @@ export const daysBetween = (from, to) => Math.round((stamp(to) - stamp(from)) / 
 export const localDay = (now = new Date()) =>
   [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
 
-export function newItem(key, today, { price = null, id = crypto.randomUUID() } = {}) {
-  const f = FOOD[key];
-  return { id, food: key, uses: f.uses, pack: f.uses, expires: addDays(today, f.days), price };
+/** Within these days a food is one to use first. */
+export const SOON = 4;
+
+export function newItem(key, today, { price = null, id = crypto.randomUUID(), uses, expires, label } = {}) {
+  const f = foodOf(key);
+  const n = uses ?? f.uses;
+  return { id, food: key, uses: n, pack: n, expires: expires ?? addDays(today, f.days), price, ...(label && { label }) };
 }
 
 export function status(item, today) {
   const left = daysBetween(today, item.expires);
   if (left < 0) return 'expired';
   if (left <= 1) return 'red';
-  return left <= 4 ? 'amber' : 'green';
+  return left <= SOON ? 'amber' : 'green';
 }
 
 export const byExpiry = (a, b) => a.expires.localeCompare(b.expires) || a.id.localeCompare(b.id);
@@ -39,18 +44,20 @@ export function use(pantry, ids) {
   return pantry.map((i) => (ids.includes(i.id) ? { ...i, uses: i.uses - 1 } : i)).filter((i) => i.uses > 0);
 }
 
-/** Recipes for today, best first: what is about to expire counts most, what is missing counts against. */
-export function suggest(pantry, today, recipes = RECIPES) {
+/** Every recipe, best first for today: what is about to expire counts most, what is missing counts against. */
+export function rank(pantry, today, recipes = allRecipes()) {
   return recipes
     .map((recipe) => {
       const { taken, missing } = match(recipe, pantry, today);
-      const urgent = taken.filter((i) => daysBetween(today, i.expires) <= 4);
+      const urgent = taken.filter((i) => daysBetween(today, i.expires) <= SOON);
       const urgency = taken.reduce((sum, i) => sum + 1 / (1 + daysBetween(today, i.expires)), 0);
       return { recipe, taken, missing, urgent, score: urgency - 0.5 * missing.length };
     })
-    .filter((s) => s.taken.length > 0)
     .sort((a, b) => b.score - a.score || a.recipe.minutes - b.recipe.minutes);
 }
+
+/** The ones that make something of what is there. */
+export const suggest = (...args) => rank(...args).filter((s) => s.taken.length > 0);
 
 /** Portions, and their price, that will have expired by the end of `until` if nothing more is cooked. */
 export function lost(pantry, until) {
@@ -66,9 +73,9 @@ export function lost(pantry, until) {
  *
  * Looking at one day at a time can use today what only tomorrow's recipe could have saved, so the plan
  * is searched as a whole: a beam keeps the best `width` partial weeks. It buys at most `buy` things a
- * day and repeats a recipe only when nothing else is left.
+ * day and seldom repeats a recipe. `fill` is how much a day with no recipe weighs, in portions lost.
  */
-export function planWeek(pantry, today, days = 7, { recipes = RECIPES, width = 150, buy = 1 } = {}) {
+export function planWeek(pantry, today, days = 7, { recipes = allRecipes(), width = 150, buy = 1, fill = 2 } = {}) {
   const last = addDays(today, days - 1);
   const start = pantry.filter((i) => i.expires >= today);
   let beam = [{ pantry: start, meals: [], bought: 0, again: 0 }];
@@ -84,7 +91,7 @@ export function planWeek(pantry, today, days = 7, { recipes = RECIPES, width = 1
         const again = state.again + (recipe && state.meals.some((m) => m.recipe === recipe.key) ? 1 : 0);
         const bought = state.bought + found.missing.length;
         const empty = state.meals.filter((m) => !m.recipe).length + (recipe ? 0 : 1);
-        const cost = waste.uses + 0.1 * waste.euro + 0.3 * bought + 0.6 * again + 2 * empty;
+        const cost = waste.uses + 0.3 * waste.euro + 0.3 * bought + 0.6 * again + fill * empty;
         const meals = [...state.meals, { day, recipe: recipe?.key ?? null, missing: found.missing }];
         const key = `${left.map((i) => `${i.id}:${i.uses}`).join()}|${meals.map((m) => m.recipe).sort().join()}`;
         if (!next.has(key) || next.get(key).cost > cost) next.set(key, { pantry: left, meals, bought, again, cost });
@@ -96,8 +103,17 @@ export function planWeek(pantry, today, days = 7, { recipes = RECIPES, width = 1
   return { meals, lost: lost(left, last), without: lost(start, last) };
 }
 
+/** A week for the kitchen: a meal a day, then something light on the days it saves fruit and milk from the bin. */
+export function planKitchen(pantry, today, days = 7) {
+  const recipes = allRecipes();
+  const { meals } = planWeek(pantry, today, days, { recipes: recipes.filter((r) => !r.light) });
+  const left = followPlan(meals, pantry, today, days).left;
+  const light = planWeek(left, today, days, { recipes: recipes.filter((r) => r.light), buy: 0, fill: 0 }).meals;
+  return [...meals, ...light.filter((m) => m.recipe).map((m) => ({ ...m, light: true }))].sort((a, b) => a.day.localeCompare(b.day));
+}
+
 /** What the planned meals still need, once the pantry has been shared out among them in order. */
-export function shoppingList(plan, pantry, recipes = RECIPES) {
+export function shoppingList(plan, pantry, recipes = allRecipes()) {
   let left = pantry;
   const list = new Map();
   for (const meal of [...plan].sort((a, b) => a.day.localeCompare(b.day))) {
@@ -107,10 +123,10 @@ export function shoppingList(plan, pantry, recipes = RECIPES) {
     left = use(left, taken.map((i) => i.id));
     for (const key of missing) {
       const row = list.get(key) ?? { food: key, portions: 0, meals: [] };
-      list.set(key, { ...row, portions: row.portions + 1, meals: [...row.meals, recipe.name] });
+      list.set(key, { ...row, portions: row.portions + 1, meals: [...row.meals, recipe.key] });
     }
   }
-  return [...list.values()].map((row) => ({ ...row, packs: Math.ceil(row.portions / FOOD[row.food].uses) }));
+  return [...list.values()].map((row) => ({ ...row, packs: Math.ceil(row.portions / foodOf(row.food).uses) }));
 }
 
 /** Money in the food used and thrown away since `since`. `history` rows are { day, kind, food, euro }. */
@@ -133,6 +149,8 @@ export const record = (item, day, kind, uses = 1) => ({
 
 const PRICE = /(-?\d{1,4}\s?[.,]\s?\d{2})\s*(?:€|EUR|[A-Z*])?\s*$/;
 const NOT_FOOD = /\b(TOTAL|TOTALE|SUBTOTAL|SUBTOTALE|SCONTO|DISCOUNT|CASH|CONTANTI|CARD|CARTA|CHANGE|RESTO|IVA|VAT|TAX|BANCOMAT|PAGAMENTO)\b/;
+/** For searches: no accents, no capitals, no spaces at the ends. */
+export const plain = (text) => clean(text).toLowerCase().trim();
 const clean = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 
 function distance(a, b) {
@@ -151,7 +169,7 @@ export function recognise(line) {
   const text = clean(line).replace(/[^A-Z ]/g, ' ').replace(/ +/g, ' ').trim();
   if (!text || NOT_FOOD.test(clean(line))) return null;
   let best = null;
-  for (const f of FOODS) {
+  for (const f of Object.values(FOOD)) {
     for (const word of f.words) {
       if (` ${text} `.includes(` ${word} `) && (!best || best.sure === 'close' || word.length > best.word.length))
         best = { food: f.key, sure: 'exact', word };
@@ -159,7 +177,7 @@ export function recognise(line) {
   }
   if (best) return best;
   for (const token of text.split(' ').filter((t) => t.length >= 5)) {
-    for (const f of FOODS)
+    for (const f of Object.values(FOOD))
       for (const word of f.words) {
         const off = word.length >= 5 ? distance(token, word) : 9;
         if (off <= (word.length >= 8 ? 2 : 1) && (!best || off < best.off)) best = { food: f.key, sure: 'close', word, off };
@@ -180,4 +198,32 @@ export function readReceipt(text) {
     else if (euro !== null && euro > 0 && !NOT_FOOD.test(clean(line))) unknown.push(line);
   }
   return { found, unknown };
+}
+
+/** How much of a pack one portion is: 225 g of 450 g for two meals. Null where dividing makes no sense. */
+export function portion(food) {
+  const [, amount, unit] = /^(\d+) (g|ml|kg|L|pcs)$/.exec(food.qty) ?? [];
+  if (!unit) return null;
+  const small = { kg: 'g', L: 'ml' }[unit] ?? unit;
+  const each = (Number(amount) * (small === unit ? 1 : 1000)) / food.uses;
+  return { amount: small === 'pcs' ? Math.max(1, Math.round(each)) : Math.round(each / 5) * 5, unit: small };
+}
+
+/** The week as the plan stands: what each day still has to buy, and what expires with it and without it. */
+export function followPlan(plan, pantry, today, days = 7) {
+  const last = addDays(today, days - 1);
+  let left = pantry.filter((i) => i.expires >= today);
+  const without = lost(left, last);
+  const rows = Array.from({ length: days }, (_, n) => {
+    const day = addDays(today, n);
+    const missing = [];
+    const meals = plan.filter((m) => m.day === day && RECIPE[m.recipe]);
+    for (const meal of meals.filter((m) => !m.done)) {
+      const found = match(RECIPE[meal.recipe], left, day);
+      left = use(left, found.taken.map((i) => i.id));
+      missing.push(...found.missing);
+    }
+    return { day, meal: meals.find((m) => !m.light), light: meals.find((m) => m.light), missing };
+  });
+  return { days: rows, without, after: lost(left, last), left };
 }

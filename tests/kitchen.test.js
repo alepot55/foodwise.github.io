@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { FOOD, FOODS, RECIPES } from '../src/lib/foods.js';
+import { CATEGORY, FOOD, FOODS } from '../src/lib/foods.js';
+import { RECIPE, RECIPES } from '../src/lib/recipes.js';
 import {
-  addDays, daysBetween, localDay, lost, match, newItem, planWeek, readReceipt, recognise, record, shoppingList,
+  addDays, daysBetween, followPlan, localDay, lost, match, newItem, planKitchen, planWeek, portion, readReceipt, recognise, record, shoppingList,
   status, suggest, totals, use,
 } from '../src/lib/kitchen.js';
-import { reduce, sample } from '../src/lib/store.js';
+import { EMPTY, reduce, revive, sample } from '../src/lib/store.js';
 
 const TODAY = '2027-03-26';
 const item = (food, left, uses = 1, price = null) => ({
@@ -27,6 +28,21 @@ describe('days', () => {
 describe('the lists', () => {
   it('only ask for foods that exist', () => {
     for (const r of RECIPES) for (const key of r.needs) expect(FOOD[key], `${r.key}: ${key}`).toBeDefined();
+  });
+  it('say everything in both languages', () => {
+    for (const thing of [...FOODS, ...RECIPES, ...Object.values(CATEGORY)]) expect(thing.name, thing.key).toHaveLength(2);
+    for (const r of RECIPES) { expect(r.steps.length, r.key).toBeGreaterThan(1); for (const step of r.steps) expect(step, r.key).toHaveLength(2); }
+    for (const f of FOODS) expect(CATEGORY[f.category], f.key).toBeDefined();
+  });
+  it('use every food in some recipe, or say which ones not', () => {
+    const used = new Set(RECIPES.flatMap((r) => r.needs));
+    expect(FOODS.map((f) => f.key).filter((k) => !used.has(k))).toEqual(['apple', 'pear', 'orange', 'grapes', 'oil']);
+  });
+  it('divide a pack into portions', () => {
+    expect(portion(FOOD.chicken)).toEqual({ amount: 225, unit: 'g' });
+    expect(portion(FOOD.milk)).toEqual({ amount: 250, unit: 'ml' });
+    expect(portion(FOOD.eggs)).toEqual({ amount: 2, unit: 'pcs' });
+    expect(portion(FOOD.bread)).toBeNull();
   });
   it('never give one word to two foods', () => {
     const words = FOODS.flatMap((f) => f.words);
@@ -88,10 +104,11 @@ describe('the week', () => {
   });
   it('plans the sample kitchen fast enough for a phone, and never wastes more than doing nothing', () => {
     const start = performance.now();
-    const plan = planWeek(sample(TODAY).pantry, TODAY);
+    const { pantry } = sample(TODAY);
+    const { days, without, after } = followPlan(planKitchen(pantry, TODAY), pantry, TODAY);
     expect(performance.now() - start).toBeLessThan(3000);
-    expect(plan.meals).toHaveLength(7);
-    expect(plan.lost.euro).toBeLessThan(plan.without.euro);
+    expect(days.every((d) => d.meal)).toBe(true);
+    expect(after.euro).toBeLessThan(without.euro);
   });
 });
 
@@ -148,5 +165,49 @@ describe('the kitchen over time', () => {
   });
   it('keeps the price of a portion when a pack is half used', () => {
     expect(record({ ...newItem('milk', TODAY, { price: 2 }), uses: 1 }, TODAY, 'used').euro).toBe(0.5);
+  });
+  it('eats one portion, and forgets what was added by mistake', () => {
+    const start = { ...EMPTY, pantry: [item('milk', 5, 2, 1), item('eggs', 9)] };
+    const eaten = reduce(start, { type: 'eat', id: 'milk5', today: TODAY });
+    expect([eaten.pantry[0].uses, eaten.history[0].euro]).toEqual([1, 0.5]);
+    const removed = reduce(start, { type: 'remove', id: 'milk5', today: TODAY });
+    expect([removed.pantry.length, removed.history.length]).toEqual([1, 0]);
+  });
+  it('plans again around what was cooked today', () => {
+    let state = reduce(sample(TODAY), { type: 'plan', today: TODAY });
+    const first = state.plan.find((m) => m.day === TODAY && !m.light).recipe;
+    state = reduce(state, { type: 'cook', recipe: first, today: TODAY });
+    state = reduce(state, { type: 'plan', today: TODAY });
+    expect(state.plan.filter((m) => !m.light)).toHaveLength(7);
+    expect(state.plan).toContainEqual(expect.objectContaining({ day: TODAY, recipe: first, done: true }));
+  });
+  it('puts away what was written by hand only when it is a food', () => {
+    let state = reduce(EMPTY, { type: 'want', names: ['Soap', 'Latte'], today: TODAY });
+    for (const { id } of state.extra) state = reduce(state, { type: 'tick', id, today: TODAY });
+    state = reduce(state, { type: 'shelve', foods: ['eggs'], today: TODAY });
+    expect(state.pantry.map((i) => i.food)).toEqual(['eggs', 'milk']);
+    expect([state.extra, state.bought]).toEqual([[], []]);
+  });
+});
+
+describe('foods and recipes of the user', () => {
+  const food = { key: 'own-tofu', name: 'Tofu', emoji: '🍽️', category: 'other', qty: '', uses: 2, days: 9, words: ['TOFU'] };
+  const recipe = { key: 'own-1', name: 'Tofu and rice', emoji: '🍽️', minutes: 15, needs: ['own-tofu', 'rice'], steps: [] };
+  it('join the receipts, the suggestions and the plan, and leave with nothing behind', () => {
+    let state = reduce(EMPTY, { type: 'food', food, today: TODAY });
+    state = reduce(state, { type: 'recipe', recipe, today: TODAY });
+    state = reduce(state, { type: 'add', items: [{ food: 'own-tofu' }, { food: 'rice' }], today: TODAY });
+    expect(recognise('TOFU BIO 2,50').food).toBe('own-tofu');
+    expect(suggest(state.pantry, TODAY)[0].recipe.key).toBe('own-1');
+    state = reduce(state, { type: 'meal', day: TODAY, recipe: 'own-1', today: TODAY });
+    expect(followPlan(state.plan, state.pantry, TODAY).days[0].missing).toEqual([]);
+    state = reduce(state, { type: 'unrecipe', recipe: 'own-1', today: TODAY });
+    expect([state.plan, RECIPE['own-1']]).toEqual([[], undefined]);
+  });
+  it('survive a copy in a file, which is refused when it is something else', () => {
+    const state = { ...sample(TODAY), foods: [food], recipes: [recipe] };
+    expect(revive(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    for (const wrong of [{ pantry: 3 }, { pantry: [{ food: 'nothing', uses: 1, pack: 1, expires: TODAY }] }, { pantry: [{ food: 'milk', uses: 1, pack: 1, expires: 'soon' }] }])
+      expect(() => revive(wrong)).toThrow();
   });
 });
